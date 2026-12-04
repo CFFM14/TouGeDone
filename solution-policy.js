@@ -3,27 +3,36 @@ globalThis.EhSolution = {
   path(value) {
     return typeof value==='string' && value.length<=500 && !/[:\\\x00-\x1f]/.test(value) && !value.startsWith('/') && value.split('/').every(p=>p && p!=='.' && p!=='..');
   },
-  regions(code) {
+  regions(code, path) {
     const result=[];let open=null,line=0;
-    const fail=()=>{const e=Error('begin/end 模板标记不成对或出现嵌套，未写入。');e.code='EH_TEMPLATE';throw e;};
+    const fail=(at,reason)=>{
+      const location=path?'文件 '+path+' 第 '+at+' 行':'第 '+at+' 行';
+      const error=Error(location+'：'+reason+'，未写入。');
+      error.code='EH_TEMPLATE';
+      error.path=path;
+      error.line=at;
+      throw error;
+    };
     for(const match of code.matchAll(/[^\r\n]*(?:\r\n|\n|\r|$)/g)){
       if(!match[0])break;line++;
       const text=match[0].replace(/[\r\n]+$/,'');
-      const marker=text.match(/^\s*(?:\/\/|#|\/\*+|\*)\s*[-*=]*\s*(begin|end)\b.*$/i)?.[1]?.toLowerCase();
-      if(marker==='begin'){if(open)fail();open={index:result.length+1,start:match.index+match[0].length,beginLine:line};}
-      else if(marker==='end'){if(!open)fail();result.push({...open,end:match.index,endLine:line});open=null;}
+      // Markers occupy the entire comment line. Prose such as "// end of loop" is ordinary code.
+      const marker=text.match(/^\s*(?:\/\/|#|\/\*+|\*)\s*[-*=]*\s*(begin|end)\s*[-*=]*\s*(?:\*\/)?\s*$/i)?.[1]?.toLowerCase();
+      if(marker==='begin'){if(open)fail(line,'模板 begin 嵌套在第 '+open.beginLine+' 行的 begin 内');open={index:result.length+1,start:match.index+match[0].length,beginLine:line};}
+      else if(marker==='end'){if(!open)fail(line,'模板 end 找不到对应的 begin');result.push({...open,end:match.index,endLine:line});open=null;}
     }
-    if(open)fail();return result;
+    if(open)fail(open.beginLine,'模板 begin 缺少对应的 end');
+    return result;
   },
-  outsideRegions(code) {
-    const regions=this.regions(code);if(!regions.length)return null;
+  outsideRegions(code,path) {
+    const regions=this.regions(code,path);if(!regions.length)return null;
     const fixed=[];let offset=0;
     for(const region of regions){fixed.push(code.slice(offset,region.start).replace(/\r\n/g,'\n'));offset=region.end;}
     fixed.push(code.slice(offset).replace(/\r\n/g,'\n'));
     return JSON.stringify(fixed);
   },
   templateCode(file,original) {
-    const regions=this.regions(original.code);
+    const regions=this.regions(original.code,file.path);
     const fail=message=>{const e=Error(message+'：'+file.path);e.code='EH_TEMPLATE';e.path=file.path;throw e;};
     if(!Array.isArray(file.regions))return file.code;
     if(typeof file.code==='string')fail('模板文件不能同时返回完整 code 与 regions');
@@ -63,8 +72,8 @@ globalThis.EhSolution = {
       const code=this.templateCode(file,original);
       if(typeof code!=='string'||!code.trim()||code.length>150000||(budget+=code.length)>400000)fail('AI 文件内容为空或超过上限。');
       if(typeof file.reason!=='string'||!file.reason.trim()||file.reason.length>3000)fail('AI 未说明文件修改原因：'+file.path);
-      const fixed=this.outsideRegions(original.code);
-      if(fixed!==null&&this.outsideRegions(code)!==fixed){const error=Error('AI 修改了 begin/end 区域外的模板：'+file.path);error.code='EH_TEMPLATE';error.path=file.path;throw error;}
+      const fixed=this.outsideRegions(original.code,file.path);
+      if(fixed!==null&&this.outsideRegions(code,file.path)!==fixed){const error=Error('AI 修改了 begin/end 区域外的模板：'+file.path);error.code='EH_TEMPLATE';error.path=file.path;throw error;}
       seen.add(file.path);files.push({path:file.path,code,reason:file.reason});
     }
     const changed=files.some(file=>file.code!==input.context.files.find(old=>old.path===file.path).code);

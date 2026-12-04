@@ -6,7 +6,7 @@ globalThis.EhAI = {
     if(JSON.stringify(feedback).length>180000||JSON.stringify(context).length>500000)throw Error('错误反馈或相关文件上下文过长，请缩减后重试。');
     const multi=Array.isArray(context.editablePaths);
     const strategy='先分析题目再编程：确定题目要求的知识点、输入输出、数值类型、边界和复杂度；阅读全部源文件，列出主程序对类/方法/接口的实际调用契约，据此选择最小实现。模板题沿用模板算法，面向对象题按调用关系实现所需类，算法题按数据规模选算法。公开测试是格式和行为的核对依据，题干示例有笔误时结合公式与公开测试判断。不要堆砌猜测的方法名、无关重载或反射。编译错误按文件名、行号、符号修复；输出错误先定位首处有效差异，检查公式、边界和格式。每一轮都利用前次评测结果修正。';
-    const templateRegions=multi?(context.files||[]).filter(file=>context.editablePaths.includes(file.path)).map(file=>({path:file.path,regions:EhSolution.regions(file.code).map(region=>({index:region.index,begin_line:region.beginLine,end_line:region.endLine}))})).filter(file=>file.regions.length):[];
+    const templateRegions=multi?(context.files||[]).filter(file=>context.editablePaths.includes(file.path)).map(file=>({path:file.path,regions:EhSolution.regions(file.code,file.path).map(region=>({index:region.index,begin_line:region.beginLine,end_line:region.endLine}))})).filter(file=>file.regions.length):[];
     const outputContract=multi?context.editablePaths.map(path=>{
       const regions=templateRegions.find(file=>file.path===path)?.regions;
       return {path,mode:regions?'regions':'code',...(regions?{region_indices:regions.map(r=>r.index)}:{})};

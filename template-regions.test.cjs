@@ -18,6 +18,18 @@ const reply=value=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',mess
   const bad=structuredClone(patched);bad.files[0].regions=edits;assert.throws(()=>P.validate(bad,input),e=>e.code==='EH_TEMPLATE');
  }
  assert.throws(()=>P.regions('// begin\nx'),e=>e.code==='EH_TEMPLATE');
+ const ordinary='// Begin initialization\n// end of loop\n# END: note\n/* begin transaction */\n* end of documentation\n';
+ assert.equal(P.regions(ordinary).length,0);
+ const withProse=original.replace('// first placeholder','// Begin initialization\r\n        // end of loop');
+ assert.equal(P.regions(withProse).length,2);
+ assert.equal(P.regions('/* --- BEGIN --- */\nwork\n/* --- END --- */').length,1);
+ for(const [source,line,reason] of [['// begin\nx',1,/缺少/],['x\n// end',2,/找不到/],['// begin\n// BEGIN',2,/嵌套/]]){
+  assert.throws(()=>P.regions(source,'src/Main.java'),e=>e.code==='EH_TEMPLATE'&&e.line===line&&e.path==='src/Main.java'&&reason.test(e.message));
+ }
+ const malformed={...input,context:{...context,files:[{path:input.file,code:'// begin\nx'}]}};
+ let requested=false;
+ await assert.rejects(AI.generate({key:'mock'},malformed,{fetchImpl:async()=>{requested=true;}}),e=>e.code==='EH_TEMPLATE'&&e.path===input.file&&e.line===1);
+ assert.equal(requested,false);
  const changedOutside={plan,files:[{path:input.file,code:code.replace('PRECISION=1e-3','PRECISION=1e-6'),reason:'bad'}]};
  assert.throws(()=>P.validate(changedOutside,input),e=>e.code==='EH_TEMPLATE');
  let calls=0,requests=[];

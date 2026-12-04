@@ -2,7 +2,7 @@
 
 <img src="icons/icon128.png" width="72" height="72" alt="扩展图标">
 
-面向头歌（EduCoder）的 Edge 扩展，集成选择题助手、DeepSeek 编程题助手和混合模式。当前版本 **2.10.1（AI 输出提示词修复）**，默认混合模式。
+面向头歌（EduCoder）的 Edge 扩展，集成选择题助手、DeepSeek 编程题助手和混合模式。当前版本 **2.10.2（模板标记识别修复）**，默认混合模式。
 
 ## 安装
 
