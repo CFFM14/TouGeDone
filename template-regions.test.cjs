@@ -38,10 +38,32 @@ const reply=value=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',mess
  for(const [source,line,reason] of [['// begin\nx',1,/缺少/],['x\n// end',2,/找不到/],['// begin\n// BEGIN',2,/嵌套/]]){
   assert.throws(()=>P.regions(source,'src/Main.java'),e=>e.code==='EH_TEMPLATE'&&e.line===line&&e.path==='src/Main.java'&&reason.test(e.message));
  }
- const malformed={...input,context:{...context,files:[{path:input.file,code:'// begin\nx'}]}};
+ const malformedCode='class MainClass {\n// begin\nint value;\n}';
+ const malformed={...input,task:'补齐代码，严格按题目输出',context:{...context,files:[{path:input.file,code:malformedCode}]}};
+ const replacement={plan,files:[{path:input.file,code:malformedCode.replace('int value;','int value = 1;'),reason:'修复'}]};
+ for(const marker of ['// begin','// end','// begin\n// start','// ordinary']){
+  const source=malformedCode.replace('// begin',marker);
+  const fallback={...malformed,code:source,context:{...malformed.context,files:[{path:input.file,code:source}]}};
+  const generated=await AI.generate({key:'mock'},fallback,{fetchImpl:async(_,request)=>{
+   const sent=JSON.parse(JSON.parse(request.body).messages[1].content);
+   assert.equal(sent.output_contract[0].mode,'code');
+   assert.equal(!!sent.output_contract[0].incomplete_template,marker!=='// ordinary');
+   assert.equal(sent.template_regions.length,0);
+   return reply(replacement);
+  }});
+  assert.equal(P.validate(generated,fallback).files[0].code,replacement.files[0].code);
+ }
+ let editorCode=malformedCode;
+ const written=await S.apply(replacement,malformed.context,{task:malformed.task,check(){},request:async(op,args)=>{
+  if(op==='write'){assert.equal(args.expected,editorCode);editorCode=args.code;}
+  return {path:input.file,code:editorCode};
+ }});
+ assert.equal(written.journal[0].code,malformedCode);
+ const restricted={...malformed,task:'只能在 begin/end 区域内修改代码'};
  let requested=false;
- await assert.rejects(AI.generate({key:'mock'},malformed,{fetchImpl:async()=>{requested=true;}}),e=>e.code==='EH_TEMPLATE'&&e.path===input.file&&e.line===1);
+ await assert.rejects(AI.generate({key:'mock'},restricted,{fetchImpl:async()=>{requested=true;}}),e=>e.code==='EH_TEMPLATE'&&e.path===input.file&&e.line===2);
  assert.equal(requested,false);
+ await assert.rejects(S.apply(replacement,restricted.context,{task:restricted.task,check(){},request:async()=>{assert.fail('禁止区域外修改时不能写入');}}),e=>e.code==='EH_TEMPLATE');
  const changedOutside={plan,files:[{path:input.file,code:code.replace('PRECISION=1e-3','PRECISION=1e-6'),reason:'bad'}]};
  assert.throws(()=>P.validate(changedOutside,input),e=>e.code==='EH_TEMPLATE');
  let calls=0,requests=[];

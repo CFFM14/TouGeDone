@@ -304,7 +304,7 @@
     if(!result?.ok)throw Error(result?.error||'DeepSeek 请求失败。');
     $('ai-preview').value=JSON.stringify({plan:result.plan,files:result.files,explanation:result.explanation},null,2);
     if(stopped||location.href!==page)throw Error('已停止或关卡已变化，代码仅保留预览，未写入。');
-    const written=await EhSources.apply(result,context,{request:editorRequest,check,status,onJournal:files=>{
+    const written=await EhSources.apply(result,context,{request:editorRequest,check,status,task,onJournal:files=>{
       if(files.length){aiUndo={url:page,files:files.map(f=>({...f}))};$('ai-undo').disabled=false;}
     }});
     status('已按“'+written.plan.kind+'”方案写入 '+written.journal.length+' 个文件。'+written.plan.approach);

@@ -6,11 +6,17 @@ globalThis.EhAI = {
     if(JSON.stringify(feedback).length>180000||JSON.stringify(context).length>500000)throw Error('错误反馈或相关文件上下文过长，请缩减后重试。');
     const multi=Array.isArray(context.editablePaths);
     const strategy='先分析题目再编程：确定题目要求的知识点、输入输出、数值类型、边界和复杂度；阅读全部源文件，列出主程序对类/方法/接口的实际调用契约，据此选择最小实现。模板题沿用模板算法，面向对象题按调用关系实现所需类，算法题按数据规模选算法。公开测试是格式和行为的核对依据，题干示例有笔误时结合公式与公开测试判断。不要堆砌猜测的方法名、无关重载或反射。编译错误按文件名、行号、符号修复；输出错误先定位首处有效差异，检查公式、边界和格式。每一轮都利用前次评测结果修正。';
-    const templateRegions=multi?(context.files||[]).filter(file=>context.editablePaths.includes(file.path)).map(file=>({path:file.path,regions:EhSolution.regions(file.code,file.path).map(region=>({index:region.index,begin_line:region.beginLine,end_line:region.endLine}))})).filter(file=>file.regions.length):[];
-    const outputContract=multi?context.editablePaths.map(path=>{
-      const regions=templateRegions.find(file=>file.path===path)?.regions;
-      return {path,mode:regions?'regions':'code',...(regions?{region_indices:regions.map(r=>r.index)}:{})};
-    }):[];
+    const templateRegions=[],outputContract=[];
+    if(multi)for(const file of context.files||[]){
+      if(!context.editablePaths.includes(file.path)||file.readonly||file.truncated)continue;
+      const {regions,incomplete}=EhSolution.originalTemplate(file.code,file.path,input.task);
+      if(regions.length){
+        templateRegions.push({path:file.path,regions:regions.map(region=>({index:region.index,begin_line:region.beginLine,end_line:region.endLine}))});
+        outputContract.push({path:file.path,mode:'regions',region_indices:regions.map(region=>region.index)});
+      }else{
+        outputContract.push({path:file.path,mode:'code',...(incomplete?{incomplete_template:true}:{})});
+      }
+    }
     const examples=outputContract.filter((item,index,all)=>all.findIndex(other=>other.mode===item.mode)===index);
     const formatCode='System.out.println("格式示例，请替换为本题实现");\n';
     const example=multi?{plan:{kind:'本题知识点',approach:'简短说明调用关系、边界与输出格式'},files:examples.map(file=>({path:file.path,...(file.mode==='regions'?{regions:[{index:file.region_indices[0],code:formatCode}]}:{code:formatCode}),reason:'修改原因'})),explanation:'简短说明'}:{code:formatCode,explanation:'简短说明'};
@@ -20,6 +26,7 @@ globalThis.EhAI = {
       'regions.index只能取该文件region_indices列出的编号，可以只返回确需修改的区域；区域code只含begin/end之间的新实现，不含标记行或固定部分。普通文件code必须为完整替换文件。',
       'files只列确需修改的文件，最多20个，路径从output_contract精确复制，不能新建、删除、重命名或改只读/未读取文件。每项reason为简短非空字符串。',
       '已有模板的固定常量、精度、循环边界、输出格式、注释和import必须保留；需要未导入类型时在允许区域内使用完整类名。',
+      'incomplete_template:true 表示原标记无法配对。返回最小改动后的完整文件，保留包名、类名、入口、方法签名和题目要求保留的内容。若题目明确禁止相应修改，停止并在 explanation 解释。严格匹配题目规定的输出文字、空格、换行和顺序，不增加题目没要求的提示。',
       '只有原代码已满足题目且evaluation_feedback.matches_current_sources不为true时，才可用ready:true、files:[]请求先核对评测；这时也必须给出plan和explanation。已确认当前代码评测失败时，files必须包含实际修复，不能重复相同代码。',
       '题目不允许修改的入口/接口即使技术上可写也不能改。资料缺失时不能猜测缺失源码，也不能假称代码已完成；在explanation说明缺少什么，插件会拒绝无法执行的方案。'
     ].join('\n'):'顶层只用 code 和 explanation，两者均为字符串，code必须是当前文件的完整非空代码；仅能修改当前文件。';

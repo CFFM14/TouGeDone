@@ -35,9 +35,9 @@ globalThis.EhSources = {
     }
     status('已恢复 '+restored.length+' 个文件，未提交。');
   },
-  async apply(result,context,{request,check,status=()=>{},onJournal=()=>{}}) {
+  async apply(result,context,{request,check,task,status=()=>{},onJournal=()=>{}}) {
     // Validate again next to the writer, independent of the AI background.
-    const validated=EhSolution.validate(result,{context});
+    const validated=EhSolution.validate(result,{context,task});
     await this.verify(context.files,{request,check});
     const journal=[],written=[];
     onJournal(journal);

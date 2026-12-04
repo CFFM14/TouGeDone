@@ -30,15 +30,24 @@ globalThis.EhSolution = {
     if(open)fail(open.beginLine,'模板起始标记缺少对应的 end');
     return result;
   },
-  outsideRegions(code,path) {
-    const regions=this.regions(code,path);if(!regions.length)return null;
+  originalTemplate(code,path,task='') {
+    try{
+      return {regions:this.regions(code,path),incomplete:false};
+    }catch(error){
+      if(error.code!=='EH_TEMPLATE')throw error;
+      const restricted=/(?:只能|仅可|仅允许|只允许)\s*在[^\n。；]{0,80}(?:begin|start|区域)|(?:不得|禁止|不允许|请勿)\s*(?:修改|改动)[^\n。；]{0,50}(?:区域外|标记外|之外|以外)/i.test(task);
+      if(restricted)throw error;
+      return {regions:[],incomplete:true};
+    }
+  },
+  outsideRegions(code,path,regions=this.regions(code,path)) {
+    if(!regions.length)return null;
     const fixed=[];let offset=0;
     for(const region of regions){fixed.push(code.slice(offset,region.start).replace(/\r\n/g,'\n'));offset=region.end;}
     fixed.push(code.slice(offset).replace(/\r\n/g,'\n'));
     return JSON.stringify(fixed);
   },
-  templateCode(file,original) {
-    const regions=this.regions(original.code,file.path);
+  templateCode(file,original,regions) {
     const fail=message=>{const e=Error(message+'：'+file.path);e.code='EH_TEMPLATE';e.path=file.path;throw e;};
     if(!Array.isArray(file.regions))return file.code;
     if(typeof file.code==='string')fail('模板文件不能同时返回完整 code 与 regions');
@@ -75,10 +84,11 @@ globalThis.EhSolution = {
       if(!file||typeof file!=='object'||Array.isArray(file))fail('AI 文件修改列表中包含无效的条目。');
       const original=input.context.files.find(f=>f.path===file.path);
       if(!this.path(file.path)||seen.has(file.path)||!input.context.editablePaths.includes(file.path)||!original||original.truncated||original.readonly)fail('AI 请求修改未完整读取、只读或未确认的文件：'+(typeof file.path==='string'?file.path.slice(0,500):'[非文本路径]'));
-      const code=this.templateCode(file,original);
+      const {regions}=this.originalTemplate(original.code,file.path,input.task);
+      const code=this.templateCode(file,original,regions);
       if(typeof code!=='string'||!code.trim()||code.length>150000||(budget+=code.length)>400000)fail('AI 文件内容为空或超过上限。');
       if(typeof file.reason!=='string'||!file.reason.trim()||file.reason.length>3000)fail('AI 未说明文件修改原因：'+file.path);
-      const fixed=this.outsideRegions(original.code,file.path);
+      const fixed=this.outsideRegions(original.code,file.path,regions);
       if(fixed!==null&&this.outsideRegions(code,file.path)!==fixed){const error=Error('AI 修改了 begin/end 区域外的模板：'+file.path);error.code='EH_TEMPLATE';error.path=file.path;throw error;}
       seen.add(file.path);files.push({path:file.path,code,reason:file.reason});
     }
