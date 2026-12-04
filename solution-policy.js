@@ -17,11 +17,17 @@ globalThis.EhSolution = {
       if(!match[0])break;line++;
       const text=match[0].replace(/[\r\n]+$/,'');
       // Markers occupy the entire comment line. Prose such as "// end of loop" is ordinary code.
-      const marker=text.match(/^\s*(?:\/\/|#|\/\*+|\*)\s*[-*=]*\s*(begin|end)\s*[-*=]*\s*(?:\*\/)?\s*$/i)?.[1]?.toLowerCase();
-      if(marker==='begin'){if(open)fail(line,'模板 begin 嵌套在第 '+open.beginLine+' 行的 begin 内');open={index:result.length+1,start:match.index+match[0].length,beginLine:line};}
-      else if(marker==='end'){if(!open)fail(line,'模板 end 找不到对应的 begin');result.push({...open,end:match.index,endLine:line});open=null;}
+      const marker=text.match(/^\s*(?:\/\/|#|\/\*+|\*)\s*[-*=]*\s*(begin|start|end)\s*[-*=]*\s*(?:\*\/)?\s*$/i)?.[1]?.toLowerCase();
+      if(marker==='begin'||marker==='start'){
+        if(open)fail(line,'模板 '+marker+' 嵌套在第 '+open.beginLine+' 行的起始标记内');
+        open={index:result.length+1,start:match.index+match[0].length,beginLine:line};
+      }else if(marker==='end'){
+        if(!open)fail(line,'模板 end 找不到对应的 begin 或 start');
+        result.push({...open,end:match.index,endLine:line});
+        open=null;
+      }
     }
-    if(open)fail(open.beginLine,'模板 begin 缺少对应的 end');
+    if(open)fail(open.beginLine,'模板起始标记缺少对应的 end');
     return result;
   },
   outsideRegions(code,path) {

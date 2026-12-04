@@ -23,6 +23,18 @@ const reply=value=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',mess
  const withProse=original.replace('// first placeholder','// Begin initialization\r\n        // end of loop');
  assert.equal(P.regions(withProse).length,2);
  assert.equal(P.regions('/* --- BEGIN --- */\nwork\n/* --- END --- */').length,1);
+ const whilePath='WhileProject/src/step1/HelloWorld.java';
+ const whileSource=['package step1;','','public class HelloWorld {','    public static void main(String[] args) {','','        /*****start*****/','        // Start a loop','','','        /*****end*****/','    }','}'].join('\n');
+ const whileInput={...input,file:whilePath,code:whileSource,context:{editablePaths:[whilePath],files:[{path:whilePath,code:whileSource}]}};
+ const whilePatch={plan,files:[{path:whilePath,regions:[{index:1,code:'        int sample = 1;'}],reason:'补齐区域'}]};
+ const whileResult=await AI.generate({key:'mock'},whileInput,{fetchImpl:async(_,request)=>{
+  const sent=JSON.parse(JSON.parse(request.body).messages[1].content);
+  assert.equal(sent.template_regions[0].regions[0].begin_line,6);
+  assert.equal(sent.template_regions[0].regions[0].end_line,10);
+  return reply(whilePatch);
+ }});
+ assert.equal(P.outsideRegions(whileResult.files[0].code),P.outsideRegions(whileSource));
+ assert.equal(P.regions('// Start a loop\n// End of loop').length,0);
  for(const [source,line,reason] of [['// begin\nx',1,/缺少/],['x\n// end',2,/找不到/],['// begin\n// BEGIN',2,/嵌套/]]){
   assert.throws(()=>P.regions(source,'src/Main.java'),e=>e.code==='EH_TEMPLATE'&&e.line===line&&e.path==='src/Main.java'&&reason.test(e.message));
  }
