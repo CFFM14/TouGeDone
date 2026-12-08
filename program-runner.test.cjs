@@ -7,20 +7,26 @@ let generated=0,evaluated=0;await assert.rejects(ctx.EhProgrammingRun({maxAttemp
 let stopped=false,evals=0;await assert.rejects(ctx.EhProgrammingRun({nextAllowed:10000,now:()=>0,sleep:async()=>{stopped=true},isStopped:()=>stopped,status:()=>{},generate:async()=>({}),evaluate:async()=>{evals++;return{passed:true}}}),/停止/);assert.equal(evals,0);
 const snapshot={files:[{path:'Main.java',code:'class Main {}'}]};
 let clock=0,generations=0;
-const submissions=[];
+const submissions=[],generationTimes=[];
 const options={repeats:2,dwellSeconds:4,now:()=>clock,sleep:async ms=>{clock+=ms;},isStopped:()=>false,status(){},
- generate:async()=>{generations++;return snapshot;},
+ generate:async()=>{generations++;generationTimes.push(clock);return snapshot;},
  evaluate:async written=>{assert.equal(written,snapshot);submissions.push(clock);return {passed:true};}
 };
 const repeated=await ctx.EhProgrammingRun(options);
 assert.equal(generations,1);assert.equal(repeated.repeats,2);
-assert.deepEqual(submissions,[0,31000,62000]);assert.equal(clock,66000);
+assert.deepEqual(generationTimes,[4000]);
+assert.deepEqual(submissions,[4000,35000,66000]);assert.equal(clock,66000);
 await ctx.EhProgrammingRun({...options,alreadyPassed:true,passedCode:snapshot,repeats:1});
 assert.equal(generations,1);assert.equal(submissions.length,4);
+assert.equal(clock,101000);
+await ctx.EhProgrammingRun({...options,alreadyPassed:true,repeats:0});
+assert.equal(clock,101000,'已有通过结果且无需复测时直接结束');
 evals=0;
 await assert.rejects(ctx.EhProgrammingRun({...options,evaluate:async()=>({passed:++evals===1})}),/复测未通过/);
 assert.equal(evals,2);
 stopped=false;
-await assert.rejects(ctx.EhProgrammingRun({...options,repeats:0,alreadyPassed:true,sleep:async()=>{stopped=true;},isStopped:()=>stopped}),/停止/);
+const beforeStop=generations;
+await assert.rejects(ctx.EhProgrammingRun({...options,repeats:0,sleep:async()=>{stopped=true;},isStopped:()=>stopped}),/停止/);
+assert.equal(generations,beforeStop,'做题前停留时停止，不生成也不评测');
 console.log('通过：失败后从最终结果起至少31秒再评测、反馈修复、单次在途、重试上限、冷却中停止不提交。');
 })().catch(e=>{console.error(e);process.exitCode=1});

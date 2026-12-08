@@ -110,8 +110,8 @@
           <p style="font-size:12px">日常使用直接点击上方“开始”。本处用于只生成不评测，或恢复最近一次写入。题干、源代码和公开评测反馈会发送给 DeepSeek。</p>
           <p><label>每关 AI 最多轮次 <input id="eh-ai-limit" type="number" min="1" max="30" value="10" style="width:55px"></label></p>
           <p><label>通过后额外复测 <input id="eh-code-repeats" type="number" min="0" max="5" step="1" value="0" style="width:55px"> 次</label></p>
-          <p><label>完成后停留 <input id="eh-code-dwell" type="number" min="0" max="600" step="1" value="0" style="width:65px"> 秒</label></p>
-          <p style="font-size:12px">复测沿用当前代码，每次至少间隔 31 秒并等待平台评测可用。复测完成后开始停留，再按「通过后自动下一关」的设置继续。填 0 可关闭对应选项。</p>
+          <p><label>做题前停留 <input id="eh-code-dwell" type="number" min="0" max="600" step="1" value="0" style="width:65px"> 秒</label></p>
+          <p style="font-size:12px">每关开始时先停留，再生成代码或复测。复测沿用当前代码，每次至少间隔 31 秒并等待平台评测可用。填 0 可关闭对应选项。</p>
           <details><summary>读取的上下文预览（不含密钥）</summary><textarea id="eh-ai-context" readonly style="width:100%;height:160px"></textarea></details>
           <textarea id="eh-ai-preview" readonly placeholder="生成结果预览" style="width:100%;height:130px"></textarea>
         </details>

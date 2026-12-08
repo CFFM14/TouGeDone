@@ -15,6 +15,8 @@ globalThis.EhProgrammingRun = async function(options) {
   const repeats=Math.max(0,Math.min(5,Math.trunc(Number(options.repeats)||0)));
   const dwellSeconds=Math.max(0,Math.min(600,Math.trunc(Number(options.dwellSeconds)||0)));
   let passedCode=options.passedCode,attempts=0;
+  if(!options.alreadyPassed||repeats)await waitUntil(now()+dwellSeconds*1000,'做题前停留');
+  else guard();
   for(;!passedCode&&!options.alreadyPassed&&attempts<limit;){
     attempts++;
     guard();status('DeepSeek Flash 生成/修正代码：'+attempts+'/'+limit);
@@ -42,6 +44,5 @@ globalThis.EhProgrammingRun = async function(options) {
     }
     saveCooldown(0);
   }
-  await waitUntil(now()+dwellSeconds*1000,'通过后停留');
   return {passed:true,attempts,repeats};
 };
