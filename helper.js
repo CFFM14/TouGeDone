@@ -109,6 +109,9 @@
           <p><button id="eh-ai-run">仅生成并写入</button> <button id="eh-ai-undo" disabled>恢复原代码</button></p>
           <p style="font-size:12px">日常使用直接点击上方“开始”。本处用于只生成不评测，或恢复最近一次写入。题干、源代码和公开评测反馈会发送给 DeepSeek。</p>
           <p><label>每关 AI 最多轮次 <input id="eh-ai-limit" type="number" min="1" max="30" value="10" style="width:55px"></label></p>
+          <p><label>通过后额外复测 <input id="eh-code-repeats" type="number" min="0" max="5" step="1" value="0" style="width:55px"> 次</label></p>
+          <p><label>完成后停留 <input id="eh-code-dwell" type="number" min="0" max="600" step="1" value="0" style="width:65px"> 秒</label></p>
+          <p style="font-size:12px">复测沿用当前代码，每次至少间隔 31 秒并等待平台评测可用。复测完成后开始停留，再按「通过后自动下一关」的设置继续。填 0 可关闭对应选项。</p>
           <details><summary>读取的上下文预览（不含密钥）</summary><textarea id="eh-ai-context" readonly style="width:100%;height:160px"></textarea></details>
           <textarea id="eh-ai-preview" readonly placeholder="生成结果预览" style="width:100%;height:130px"></textarea>
         </details>
@@ -231,7 +234,7 @@
   const lock = value => {
     if(closed)return;
     running = value;
-    for (const id of ['scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch']) $(id).disabled = value;
+    for (const id of ['scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch','code-repeats','code-dwell']) $(id).disabled = value;
     if (!value) $('question').disabled = $('scope').value === 'all';
     if (!value) $('batch').disabled=$('mode').value==='code'||$('scope').value!=='all';
     $('stop').disabled = !value;
@@ -314,10 +317,19 @@
     const page=location.href,task=location.pathname.split('/').pop(),cooldownKey='eh-program-cooldown:'+task;
     const readState=async()=>{if(stopped||location.href!==page)throw Error('已停止或关卡变化。');return (await editorRequest('state')).state;};
     const initial=await readState();
-    if(initial.status===2){status('本关已有通过结果，保留代码并继续。');return true;}
+    const repeats=Math.max(0,Math.min(5,Math.trunc(Number($('code-repeats').value)||0)));
+    const dwellSeconds=$('code-dwell').value;
+    const alreadyPassed=initial.status===2;
+    let passedCode;
+    if(alreadyPassed&&repeats){
+      const declared=(await editorRequest('context')).context;
+      const check=()=>{if(stopped||location.href!==page)throw Error('已停止或关卡变化。');};
+      const context=await EhSources.capture(declared,{request:editorRequest,check,status});
+      passedCode={files:context.files,evaluationPath:context.editablePaths[0]};
+    }
     let deadline=Number(sessionStorage.getItem(cooldownKey))||0;
     if(initial.status!==2 && initial.tests.some(test=>test.result===false||test.result===0||test.compile===false))deadline=Math.max(deadline,Date.now()+31000);
-    const result=await EhProgrammingRun({maxAttempts:$('ai-limit').value,nextAllowed:deadline,status,isStopped:()=>stopped||location.href!==page,
+    const result=await EhProgrammingRun({maxAttempts:$('ai-limit').value,repeats,dwellSeconds,alreadyPassed,passedCode,nextAllowed:deadline,status,isStopped:()=>stopped||location.href!==page,
       saveCooldown:value=>{if(value)sessionStorage.setItem(cooldownKey,String(value));else sessionStorage.removeItem(cooldownKey);},
       generate:generateCode,
       evaluate:async written=>{
@@ -349,7 +361,7 @@
         throw Error('编程评测超时，未确认结果，停止自动提交。');
       }
     });
-    status('编程题评测通过，Flash 尝试 '+result.attempts+' 轮。');
+    status((alreadyPassed?'本关已有通过结果':'编程题评测通过，Flash 尝试 '+result.attempts+' 轮')+(result.repeats?'，已完成 '+result.repeats+' 次复测。':'。'));
     return true;
   }
   $('ai-run').onclick=async()=>{
@@ -395,7 +407,7 @@
     if (next.origin !== location.origin || !next.pathname.startsWith(prefix) || !next.pathname.startsWith('/tasks/')) throw Error('下一关链接超出当前任务范围，已停止。');
     const target = canonical(next.href);
     if (visited.includes(target)) throw Error('下一关指向已访问关卡，已停止，避免循环。');
-    sessionStorage.setItem(chainKey, JSON.stringify({next:target, visited:[...visited,target], delay:$('delay').value, mode:$('mode').value, aiLimit:$('ai-limit').value, batch:$('batch').value, at:Date.now()}));
+    sessionStorage.setItem(chainKey, JSON.stringify({next:target, visited:[...visited,target], delay:$('delay').value, mode:$('mode').value, aiLimit:$('ai-limit').value, batch:$('batch').value, codeRepeats:$('code-repeats').value, codeDwell:$('code-dwell').value, at:Date.now()}));
     // Full navigation lets the extension resume in a new isolated world reliably.
     location.assign(target);
   }
@@ -648,6 +660,8 @@
     $('scope').value = 'all'; $('auto').checked = true; $('mode').value = ['choice','code','mixed'].includes(resume.mode)?resume.mode:'mixed';
     updateMode();
     $('ai-limit').value=Math.max(1,Math.min(30,Number(resume.aiLimit)||10));
+    $('code-repeats').value=Math.max(0,Math.min(5,Math.trunc(Number(resume.codeRepeats)||0)));
+    $('code-dwell').value=Math.max(0,Math.min(600,Math.trunc(Number(resume.codeDwell)||0)));
     $('batch').value=String([1,2,3,4].includes(Number(resume.batch))?Number(resume.batch):3);
     $('delay').value = Math.max(1, Math.min(60, Number(resume.delay) || 1));
     setTimeout(() => { if (panel.isConnected && !stopped) $('start').onclick(); }, 0);

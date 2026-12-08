@@ -3,7 +3,7 @@ const src=fs.readFileSync('helper.js','utf8');
 const dispose=src.slice(src.indexOf('  const pendingEditors='),src.indexOf('  const $ ='));
 const handlers=src.slice(src.indexOf("  $('stop').onclick"),src.indexOf('  const records ='));
 function fixture(running,stopped){
- const messages=[],removed=[],nodes=Object.fromEntries(['stop','close','scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch'].map(id=>[id,{disabled:false,value:id==='mode'?'mixed':'all'}]));
+ const messages=[],removed=[],nodes=Object.fromEntries(['stop','close','scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch','code-repeats','code-dwell'].map(id=>[id,{disabled:false,value:id==='mode'?'mixed':'all'}]));
  let disposed=0,panelRemoved=0,cancelled=0;
  const ctx={closed:false,running,stopped,chainActive:true,chainKey:'chain',panelKey:'panel',notify:type=>messages.push(type),uiDispose:()=>disposed++,panel:{remove:()=>panelRemoved++,querySelector:()=>nodes.close},location:{href:'https://www.educoder.net/tasks/test'},sessionStorage:{setItem:()=>{},removeItem:key=>removed.push(key)},status:()=>{},$:id=>nodes[id],chrome:{runtime:{sendMessage:async()=>{}}}};
  vm.createContext(ctx);vm.runInContext(dispose+handlers+';globalThis.testLock=lock;pendingEditors.add(()=>globalThis.cancelCount++);',Object.assign(ctx,{cancelCount:0}));
