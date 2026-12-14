@@ -11,6 +11,27 @@
     return root?.stateNode?.current&&root.stateNode.current!==root?fiber?.alternate||fiber:fiber;
   }
   const treeRows=()=>[...document.querySelectorAll('[role=treeitem]')].filter(visible);
+  const fileMenuTrigger=()=>document.querySelector('[title="代码编辑器"]')?.parentElement?.querySelector('.ant-dropdown-trigger');
+  const fileMenuRows=path=>[...document.querySelectorAll('.ant-dropdown-menu-item')].filter(row=>visible(row)&&(row.innerText||row.textContent||'').trim()===path);
+  function showHtmlSource(){
+    const preview=document.querySelector('iframe[title="HTML预览容器"]');
+    if(!visible(preview))return false;
+    const tabs=preview.parentElement?.parentElement?.querySelector('[class*="tabs___"]');
+    const code=[...tabs?.querySelectorAll('span')||[]].find(node=>node.textContent.trim()==='代码');
+    if(!code)return false;
+    code.click();
+    return true;
+  }
+  function matchesEditorContent(content,code){
+    if(typeof content!=='string')return false;
+    const normalize=value=>value.replace(/\r\n/g,'\n');
+    if(normalize(content)===normalize(code))return true;
+    if(content.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(content))return false;
+    try{
+      const decoded=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(content),char=>char.charCodeAt(0)));
+      return normalize(decoded)===normalize(code);
+    }catch{return false;}
+  }
   function treePath(row){
     let fiber=activeFiber(row);
     for(let n=0;fiber&&n<5;n++,fiber=fiber.return){const p=fiber.memoizedProps;if(typeof p?.data?.path==='string')return p.data.path;if(typeof p?.eventKey==='string')return p.eventKey;}
@@ -18,7 +39,11 @@
   }
   async function revealDirectory(path,url,guard=()=>{}){
     guard();
-    if(!treeRows().length)document.querySelector('a[title="显示目录"]')?.click();
+    if(!treeRows().length){
+      const directory=document.querySelector('a[title="显示目录"]');
+      if(directory)directory.click();
+      else if(fileMenuTrigger())return;
+    }
     const parts=path.split('/'),expanded=new Set(),end=Date.now()+3000;
     while(Date.now()<end){
       guard();
@@ -61,7 +86,7 @@
   }
   function taskProps() {
     let props=null;
-    for(const node of document.querySelectorAll('.monaco-editor,.ace_editor,.CodeMirror')){
+    for(const node of document.querySelectorAll('.monaco-editor,.ace_editor,.CodeMirror,iframe[title="HTML预览容器"]')){
       let owner=node,fiber;
       for(let i=0;owner&&!fiber&&i<10;i++,owner=owner.parentElement)fiber=activeFiber(owner);
       for(let i=0;fiber&&i<30;i++,fiber=fiber.return){const p=fiber.memoizedProps;if(p?.taskData && typeof p.evaluateLoading==='boolean')props=p;}
@@ -87,8 +112,7 @@
     }
     return {loading:props.evaluateLoading,status:game.status,count:game.evaluate_count,updated:game.updated_at,file:props.codeRepData?.currentPath||'',message:EhContext.text(props.evaluateMessage,32000),compileLogs:logs,tests:EhContext.tests(task.test_sets)};
   }
-  function sourceContext() {
-    const props=taskProps(),current=currentEditor(),path=props.codeRepData?.currentPath||current.id;
+  function sourcePaths(props,path) {
     const declared=new Set();
     function walk(value,depth=0){
       if(depth>8||declared.size>100)return;
@@ -107,6 +131,11 @@
       const sibling=treePath(row);
       if(sibling&&sibling.startsWith(directory)&&!sibling.slice(directory.length).includes('/')&&/\.(java|py|c|cpp|cc|h|hpp|js|ts|jsx|tsx|sql|go|rs|rb|php|cs|kt|scala|sh)$/i.test(sibling))declared.add(sibling);
     }
+    return {declared,writableDeclared};
+  }
+  function sourceContext() {
+    const props=taskProps(),current=currentEditor(),path=props.codeRepData?.currentPath||current.id;
+    const {declared,writableDeclared}=sourcePaths(props,path);
     const files=[{path,code:current.read(),source:'active-editor',truncated:false}],missing=[];
     let budget=400000-files[0].code.length;
     for(const model of window.monaco?.editor?.getModels?.()||[]){
@@ -121,7 +150,8 @@
   }
   async function openFile(path,url,guard=()=>{}) {
     guard();
-    if(!globalThis.EhSolution?.path(path)||!sourceContext().declared.includes(path))throw Error('未确认的本关文件路径。');
+    const props=taskProps();
+    if(!globalThis.EhSolution?.path(path)||!sourcePaths(props,props.codeRepData?.currentPath||'').declared.has(path))throw Error('未确认的本关文件路径。');
     const check=()=>{guard();if(location.href!==url)throw Error('关卡已变化。');};
     let reason='编辑器尚未就绪';
     const read=()=>{try{
@@ -129,7 +159,7 @@
       if(props.codeRepData?.currentPath!==path){reason='页面尚未切换到目标路径';return null;}
       if(props.codeLoading===true||props.codeRepData?.codeLoading===true){reason='页面仍在加载代码';return null;}
       const editor=currentEditor(),content=props.codeRepData?.content;
-      if(typeof content!=='string'||content.replace(/\r\n/g,'\n')!==editor.read().replace(/\r\n/g,'\n')){reason='页面代码与编辑器内容尚未同步';return null;}
+      if(!matchesEditorContent(content,editor.read())){reason='页面代码与编辑器内容尚未同步';return null;}
       return editor;
     }catch(error){reason=error.message;return null;}};
     await revealDirectory(path,url,guard);guard();
@@ -137,18 +167,35 @@
     // pending load. Wait for that load instead of toggling the same tree row.
     let clicked=false;try{clicked=taskProps().codeRepData?.currentPath===path;}catch{}
     let stable=null,since=0;
+    let hovered=false,openedSource=false;
     const deadline=Date.now()+30000,parts=path.split('/');
     const expanded=new Set();
     while(Date.now()<deadline){
       check();
+      if(!openedSource&&/\.html?$/i.test(path)){
+        try{
+          if(taskProps().codeRepData?.currentPath===path)openedSource=showHtmlSource();
+        }catch{}
+      }
       const editor=read();
       if(editor){const value=editor.id+'\0'+editor.read();if(stable!==value){stable=value;since=Date.now();}else if(Date.now()-since>=300)return;}
       else {stable=null;since=0;}
       if(!clicked){
-        const nodes=treeRows(),target=nodes.filter(row=>treePath(row)===path);
-        if(target.length===1){target[0].querySelector('.ant-tree-node-content-wrapper')?.click();clicked=true;}
+        const nodes=treeRows(),target=nodes.filter(row=>treePath(row)===path),trigger=nodes.length?null:fileMenuTrigger();
+        if(target.length===1){
+          const control=target[0].querySelector('.ant-tree-node-content-wrapper')||target[0].querySelector('.ant-tree-title')||target[0];
+          control.click();clicked=true;
+        }
         else if(target.length>1)throw Error('目录中存在重复文件路径。');
-        else for(let i=1;i<parts.length;i++){
+        else if(trigger){
+          const matches=trigger.classList.contains('ant-dropdown-open')?fileMenuRows(path):[];
+          if(matches.length>1)throw Error('文件菜单中存在重复路径。');
+          if(matches.length===1){matches[0].click();clicked=true;}
+          else if(!hovered){
+            trigger.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+            hovered=true;
+          }
+        }else for(let i=1;i<parts.length;i++){
           const parent=parts.slice(0,i).join('/'),row=nodes.find(el=>treePath(el)===parent);
           if(row?.getAttribute('aria-expanded')==='false'&&!expanded.has(parent)){row.querySelector('.ant-tree-switcher')?.click();expanded.add(parent);break;}
         }
@@ -161,15 +208,7 @@
     const normalize=value=>value.replace(/\r\n/g,'\n');
     const content=saved?.content?.content??saved?.data?.content?.content??saved?.content??saved?.data?.content;
     if(typeof saved?.status==='number'&&saved.status<0)throw Error('页面保存接口拒绝了请求（状态 '+saved.status+'）；未评测。');
-    if(typeof content==='string'){
-      if(normalize(content)===normalize(expected))return;
-      // Repository replies can use Base64 without an encoding field. Accept
-      // decoding only when it exactly reproduces the intended source.
-      if(content.length%4===0&&/^[A-Za-z0-9+/]*={0,2}$/.test(content))try{
-        const decoded=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(content),c=>c.charCodeAt(0)));
-        if(normalize(decoded)===normalize(expected))return;
-      }catch{}
-    }
+    if(matchesEditorContent(content,expected))return;
     // Some page versions acknowledge a save without returning plain source.
     // Read through the page's previously observed, authenticated file request.
     const receipt=typeof content==='string'?'保存回执文本与编辑器不一致':'保存回执不含可核对的源码';
@@ -199,6 +238,10 @@
     const guard=()=>{if(active.cancelled)throw Error('编辑器操作已取消。');if(command.url!==location.href)throw Error('关卡已变化。');};
     try{
       if(command.url!==location.href)throw Error('关卡已变化，未写入。');
+      if((command.op==='read'||command.op==='context')&&visible(document.querySelector('iframe[title="HTML预览容器"]'))){
+        const path=taskProps().codeRepData?.currentPath;
+        if(/\.html?$/i.test(path))await openFile(path,command.url,guard);
+      }
       if(command.op==='context'){
         const path=taskProps().codeRepData?.currentPath;
         if(path&&globalThis.EhSolution?.path(path))await revealDirectory(path,command.url,guard);
