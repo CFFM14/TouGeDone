@@ -3,6 +3,22 @@ globalThis.EhSolution = {
   path(value) {
     return typeof value==='string' && value.length<=500 && !/[:\\\x00-\x1f]/.test(value) && !value.startsWith('/') && value.split('/').every(p=>p && p!=='.' && p!=='..');
   },
+  chartStyle(code,path,task) {
+    const comparison=/(?:图像|截图|图片).{0,12}(?:对比|比对|比较)|(?:对比|比对|比较).{0,12}(?:图像|截图|图片)/;
+    if(!/\.html?$/i.test(path)||!comparison.test(task||'')||!/\becharts\.init\s*\(/i.test(code))return null;
+    const start=/\boption\s*=\s*\{|\.setOption\s*\(\s*\{/.exec(code);
+    const options=start?code.slice(start.index):'';
+    const text=options.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/[^\n]*|\s+\/\/[^\n]*/gm,'');
+    const style=/\b(type|stack|barWidth|leafDepth|visibleMin|containLabel|inverse|animation|color|position|fontSize|fontWeight|gapWidth|borderWidth|left|right|top|bottom|z|orient|icon)\b["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(-?\d+(?:\.\d+)?|true|false)\b)/g;
+    const optionsStyle=[...text.matchAll(style)].map(([,key,double,single,value])=>[key,double??single??(value==='true'||value==='false'?value==='true':Number(value))]);
+    const layout=[...text.matchAll(/\b(radius|center)["']?\s*:\s*\[([\d.%,"'\s-]+)\]/g)]
+      .map(([,key,value])=>[key,value.replace(/\s/g,'').replace(/'/g,'"').replace(/,$/,'')]);
+    const palettes=[...code.matchAll(/\b(?:let|var|const)\s+(\w*(?:color|palette)\w*)\s*=\s*\[([^\]]*)\]/gi)]
+      .map(([,name,value])=>[name,[...value.matchAll(/["'](#[a-f0-9]{3,8}|rgba?\([^)"']+\))["']/gi)].map(match=>match[1].replace(/\s/g,'').toLowerCase())])
+      .filter(([,colors])=>colors.length>0);
+    const assets=[...new Set([...code.matchAll(/["']((?:(?:\.\.?\/)*static\/|\/static\/)[^"'{}\s<>]+\.(?:js|css|png|jpe?g|svg|webp|gif)(?:\?[^"'<>\s]*)?)["']/gi)].map(match=>match[1]))].sort();
+    return optionsStyle.length||layout.length||palettes.length||assets.length?{options:optionsStyle,layout,palettes,assets}:null;
+  },
   regions(code, path) {
     const result=[];let open=null,line=0;
     const fail=(at,reason)=>{
@@ -90,6 +106,16 @@ globalThis.EhSolution = {
       if(typeof file.reason!=='string'||!file.reason.trim()||file.reason.length>3000)fail('AI 未说明文件修改原因：'+file.path);
       const fixed=this.outsideRegions(original.code,file.path,regions);
       if(fixed!==null&&this.outsideRegions(code,file.path)!==fixed){const error=Error('AI 修改了 begin/end 区域外的模板：'+file.path);error.code='EH_TEMPLATE';error.path=file.path;throw error;}
+      const chart=this.chartStyle(original.code,file.path,input.task);
+      if(chart){
+        const updated=this.chartStyle(code,file.path,input.task);
+        const matches=updated&&chart.assets.every(asset=>updated.assets.includes(asset))&&
+          ['options','layout','palettes'].every(key=>JSON.stringify(chart[key])===JSON.stringify(updated[key]));
+        if(!matches){
+          const error=Error('图像对比题的 ECharts 固定样式或资源路径发生改变：'+file.path+'。请保留原模板，只修改数据绑定、模型或数据排序。');
+          error.code='EH_TEMPLATE';error.path=file.path;throw error;
+        }
+      }
       seen.add(file.path);files.push({path:file.path,code,reason:file.reason});
     }
     const changed=files.some(file=>file.code!==input.context.files.find(old=>old.path===file.path).code);

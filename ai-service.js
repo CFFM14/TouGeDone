@@ -16,6 +16,7 @@ globalThis.EhAI = {
       }else{
         outputContract.push({path:file.path,mode:'code',...(incomplete?{incomplete_template:true}:{})});
       }
+      if(EhSolution.chartStyle(file.code,file.path,input.task))outputContract.at(-1).preserve_chart_style=true;
     }
     const examples=outputContract.filter((item,index,all)=>all.findIndex(other=>other.mode===item.mode)===index);
     const formatCode='System.out.println("格式示例，请替换为本题实现");\n';
@@ -26,6 +27,7 @@ globalThis.EhAI = {
       'regions.index只能取该文件region_indices列出的编号，可以只返回确需修改的区域；区域code只含begin/end之间的新实现，不含标记行或固定部分。普通文件code必须为完整替换文件。',
       'files只列确需修改的文件，最多20个，路径从output_contract精确复制，不能新建、删除、重命名或改只读/未读取文件。每项reason为简短非空字符串。',
       '已有模板的固定常量、精度、循环边界、输出格式、注释和import必须保留；需要未导入类型时在允许区域内使用完整类名。',
+      'preserve_chart_style:true 表示截图对比使用题目原有 ECharts 样式。保留布局、尺寸、配色、图例、坐标方向、图表类型、图层、动画和已有静态资源路径，即使它们位于 Begin-End 内。只补 data/rich 等绑定和必要的数据处理。将后端数据用 Jinja tojson 注入，模板中的样例数组仅用于核对真实查询的排序与系列顺序，不能作为最终答案。',
       'incomplete_template:true 表示原标记无法配对。返回最小改动后的完整文件，保留包名、类名、入口、方法签名和题目要求保留的内容。若题目明确禁止相应修改，停止并在 explanation 解释。严格匹配题目规定的输出文字、空格、换行和顺序，不增加题目没要求的提示。',
       '只有原代码已满足题目且evaluation_feedback.matches_current_sources不为true时，才可用ready:true、files:[]请求先核对评测；这时也必须给出plan和explanation。已确认当前代码评测失败时，files必须包含实际修复，不能重复相同代码。',
       '题目不允许修改的入口/接口即使技术上可写也不能改。资料缺失时不能猜测缺失源码，也不能假称代码已完成；在explanation说明缺少什么，插件会拒绝无法执行的方案。'
@@ -85,7 +87,7 @@ globalThis.EhAI = {
         json:'上一响应不是完整JSON。重新生成一个JSON对象，逐一检查代码字符串的双引号、换行和反斜杠转义；不要续写残缺片段，也不要在JSON外输出解释。',
         empty:'上一响应为空或被JSON模式过滤为空白。请直接从JSON对象开始，给出非空的完整结果，不要先输出分析、代码围栏或结束语。',
         length:'上一响应因长度截断。输出预算已提高；只保留必要修改，plan、reason、explanation各用一句话，所有必需代码仍必须完整，不能省略号或占位符。',
-        template:'模板检查失败。逐文件对照output_contract：模板文件只返回regions，编号精确匹配，只包含允许区域内的代码，不能改标记行或固定内容。',
+        template:'模板检查失败。逐文件对照output_contract：模板文件只返回regions，编号精确匹配，只包含允许区域内的代码，不能改标记行、固定内容或 preserve_chart_style 标注的图表样式。',
         contract:'字段或内容检查失败。逐文件对照output_contract和原始源码，补齐必填字段并提供真正需要的修复，不要改未允许的文件。'
       }[problem.kind]||'根据检查原因重新生成规定格式。';
       // Regenerate from the untouched original context; invalid answers are not exemplars.
