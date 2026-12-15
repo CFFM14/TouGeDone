@@ -111,6 +111,14 @@
           <p><label>每关 AI 最多轮次 <input id="eh-ai-limit" type="number" min="1" max="30" value="10" style="width:55px"></label></p>
           <p><label>通过后额外复测 <input id="eh-code-repeats" type="number" min="0" max="5" step="1" value="0" style="width:55px"> 次</label></p>
           <p><label>做题前停留 <input id="eh-code-dwell" type="number" min="0" max="600" step="1" value="0" style="width:65px"> 秒</label></p>
+          <details id="eh-spark-tools" style="margin:10px 0"><summary>Spark 构建诊断</summary>
+            <p><button id="eh-spark-read">读取本关诊断</button> <button id="eh-spark-terminal">打开命令行</button></p>
+            <p id="eh-spark-result" role="status">打开 Scala 源文件后读取诊断。</p>
+            <label>终端日志（可选） <textarea id="eh-spark-log" rows="3" maxlength="16000" style="width:100%" placeholder="可粘贴 Maven 的实际构建日志"></textarea></label>
+            <p><button id="eh-spark-probe" disabled>复制离线验证命令</button> <button id="eh-spark-offline" disabled>复制启用离线命令</button></p>
+            <textarea id="eh-spark-command" readonly rows="3" style="width:100%" aria-label="待手动执行的命令"></textarea>
+            <p style="font-size:12px;color:var(--eh-muted)">先在命令行运行离线验证。构建成功后再运行启用命令，项目会保留离线设置。</p>
+          </details>
           <p style="font-size:12px">每关开始时先停留，再生成代码或复测。复测沿用当前代码，每次至少间隔 31 秒并等待平台评测可用。填 0 可关闭对应选项。</p>
           <details><summary>读取的上下文预览（不含密钥）</summary><textarea id="eh-ai-context" readonly style="width:100%;height:160px"></textarea></details>
           <textarea id="eh-ai-preview" readonly placeholder="生成结果预览" style="width:100%;height:130px"></textarea>
@@ -277,6 +285,50 @@
     document.dispatchEvent(new CustomEvent('eh-editor-v5-request',{detail:JSON.stringify({id,op,url:location.href,...data})}));
   });
   $('ai-settings').onclick=()=>globalThis.chrome?.runtime?.sendMessage({type:'eh-ai-settings',updates:!$('update-dot').hidden});
+  let sparkInspection=null;
+  const showSparkDiagnosis=()=>{
+    const diagnosis=EhContext.sparkDiagnosis(sparkInspection?.state,$('spark-log').value);
+    $('spark-result').textContent=diagnosis?.message||'先运行离线验证命令，按终端返回的构建结果继续。';
+  };
+  $('spark-read').onclick=async()=>{
+    if(running)return;
+    const page=location.href;
+    sparkInspection=null;
+    $('spark-probe').disabled=$('spark-offline').disabled=true;
+    $('spark-command').value='';
+    try{
+      const source=await editorRequest('read');
+      const commands=EhContext.mavenCommands(EhContext.sparkProject(source.path,source.code));
+      if(!commands)throw Error('请打开本关 step 目录中的 Spark Scala 源文件。');
+      const {state}=await editorRequest('state');
+      if(closed||location.href!==page||running)return;
+      sparkInspection={page,commands,state};
+      $('spark-probe').disabled=$('spark-offline').disabled=false;
+      showSparkDiagnosis();
+    }catch(error){$('spark-result').textContent=error.message;}
+  };
+  $('spark-log').oninput=()=>{if(sparkInspection?.page===location.href)showSparkDiagnosis();};
+  $('spark-terminal').onclick=()=>{
+    if(running||document.querySelector('.xterm')?.getClientRects().length)return;
+    const terminal=[...document.querySelectorAll('[title="命令行终端"]')].filter(n=>n.getClientRects().length&&!panel.contains(n));
+    if(terminal.length===1)terminal[0].click();
+    else $('spark-result').textContent='页面未提供可识别的命令行入口。';
+  };
+  for(const [button,key] of [['spark-probe','probe'],['spark-offline','configure']]){
+    $(button).onclick=async()=>{
+      if(running||sparkInspection?.page!==location.href)return;
+      const command=sparkInspection.commands[key];
+      const input=$('spark-command');
+      input.value=command;
+      try{
+        await navigator.clipboard.writeText(command);
+        $('spark-result').textContent='命令已复制，请核对后粘贴到实验终端运行。';
+      }catch{
+        input.select();
+        $('spark-result').textContent='命令已选中，可手动复制到实验终端。';
+      }
+    };
+  }
   async function generateCode(feedback = '') {
     if(!globalThis.EhSources||!globalThis.EhSolution)throw Error('编程模块未加载，请在扩展页重新加载插件，再刷新答题页。');
     const page=location.href;
@@ -344,7 +396,8 @@
         const before=await readState();
         let sawBusy=false;
         evalButton.click();
-        const evaluationDeadline=Date.now()+180000;
+        const evaluationStarted=Date.now();
+        const evaluationDeadline=evaluationStarted+EhContext.evaluationWait(document.body.innerText);
         while(Date.now()<evaluationDeadline){
           await sleep(250);const state=await readState();sawBusy ||= state.loading;
           const fresh=sawBusy||state.count>before.count||state.status!==before.status;
@@ -353,9 +406,16 @@
           const compileFailure=state.tests.some(test=>test.compile===false);
           if(fresh&&!state.loading&&(state.status===2||finalTests||compileFailure||failed&&Boolean(typeof state.message==='string'?state.message:state.message?.text))){
             const passed=state.status===2 && !failed;
-            return {passed,feedback:{...EhContext.feedback(state),matches_current_sources:true}};
+            const spark=written.files.some(file=>EhContext.sparkProject(file.path,file.code));
+            const diagnostic=spark&&!passed?EhContext.sparkDiagnosis(state):null;
+            if(diagnostic?.kind==='timeout'||diagnostic?.kind==='maven'||diagnostic?.kind==='cache'){
+              $('advanced').open=$('ai-section').open=$('spark-tools').open=true;
+              $('spark-result').textContent=diagnostic.message;
+              throw Error(diagnostic.message+' 已暂停自动重试。');
+            }
+            return {passed,feedback:{...EhContext.feedback(state),matches_current_sources:true,...(diagnostic?{spark_diagnostic:diagnostic.message}:{})}};
           }
-          if(!sawBusy&&!fresh&&Date.now()>evaluationDeadline-170000)throw Error('未检测到新评测，请检查页面提示；未重复提交。');
+          if(!sawBusy&&!fresh&&Date.now()>evaluationStarted+10000)throw Error('未检测到新评测，请检查页面提示；未重复提交。');
           status('本次编程评测处理中，等待最终结果…');
         }
         throw Error('编程评测超时，未确认结果，停止自动提交。');
