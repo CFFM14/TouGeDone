@@ -21,6 +21,19 @@ assert.equal(generations,1);assert.equal(submissions.length,4);
 assert.equal(clock,101000);
 await ctx.EhProgrammingRun({...options,alreadyPassed:true,repeats:0});
 assert.equal(clock,101000,'已有通过结果且无需复测时直接结束');
+const rebuilt={files:[{path:'Main.java',code:'class Main { int answer = 1; }'}]};
+const redoAttempts=[],redoEvaluations=[];
+const redoStart=clock;
+const redone=await ctx.EhProgrammingRun({...options,alreadyPassed:true,redoPassed:true,passedCode:snapshot,repeats:1,
+  generate:async feedback=>{redoAttempts.push([clock,feedback]);return rebuilt;},
+  evaluate:async written=>{assert.equal(written,rebuilt);redoEvaluations.push(clock);return{passed:true};}
+});
+assert.equal(redone.attempts,1);
+assert.deepEqual(redoAttempts,[[redoStart+4000,'']]);
+assert.deepEqual(redoEvaluations,[redoStart+4000,redoStart+35000]);
+await assert.rejects(ctx.EhProgrammingRun({...options,alreadyPassed:true,redoPassed:true,repeats:0,maxAttempts:1,
+  evaluate:async()=>({passed:false})
+}),/重试上限/,'重做失败时不得沿用旧的通过记录');
 evals=0;
 await assert.rejects(ctx.EhProgrammingRun({...options,evaluate:async()=>({passed:++evals===1})}),/复测未通过/);
 assert.equal(evals,2);

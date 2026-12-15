@@ -89,6 +89,7 @@
       <div id="eh-guide-card" style="padding:10px 12px;background:var(--eh-soft);border-radius:9px"><b style="font-size:13px">使用顺序</b><ol id="eh-guide" style="font-size:13px"></ol></div>
       <p id="eh-config-status" role="status" style="font-size:12px;color:var(--eh-warning)"></p>
       <p><label><input id="eh-auto" type="checkbox" checked> 通过后自动下一关<span id="eh-auto-note"></span></label></p>
+      <p id="eh-code-redo-row"><label><input id="eh-code-redo" type="checkbox"> 重做已通过的编程题</label></p>
       <div style="display:flex;gap:8px;margin-top:12px"><button id="eh-start">开始</button><button id="eh-stop" disabled>停止</button></div>
       <p id="eh-status" role="status" aria-live="polite" style="padding:9px 11px;background:var(--eh-accent-soft);border-radius:8px;overflow-wrap:anywhere">等待开始。</p>
       <details id="eh-advanced" style="margin-top:14px"><summary>高级选项与外观</summary>
@@ -224,6 +225,7 @@
   function updateMode() {
     const mode=$('mode').value;
     $('ai-section').hidden=mode==='choice';
+    $('code-redo-row').hidden=mode==='choice';
     $('mode-help').textContent=mode==='choice'?'仅处理选择题，跨关时跳过编程题。':mode==='code'?'仅处理编程题，跨关时跳过选择题。':'自动处理选择题和编程题。';
     $('start').textContent='开始';
     $('auto-note').textContent=mode==='choice'?'；跳过编程题':mode==='code'?'；跳过选择题':'';
@@ -242,7 +244,7 @@
   const lock = value => {
     if(closed)return;
     running = value;
-    for (const id of ['scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch','code-repeats','code-dwell']) $(id).disabled = value;
+    for (const id of ['scan','scope','question','delay','start','auto','ai-run','mode','ai-limit','batch','code-repeats','code-dwell','code-redo']) $(id).disabled = value;
     if (!value) $('question').disabled = $('scope').value === 'all';
     if (!value) $('batch').disabled=$('mode').value==='code'||$('scope').value!=='all';
     $('stop').disabled = !value;
@@ -329,7 +331,7 @@
       }
     };
   }
-  async function generateCode(feedback = '') {
+  async function generateCode(feedback = '', redoHistory = null) {
     if(!globalThis.EhSources||!globalThis.EhSolution)throw Error('编程模块未加载，请在扩展页重新加载插件，再刷新答题页。');
     const page=location.href;
     if([...document.querySelectorAll('div.option input')].some(el=>el.getClientRects().length))throw Error('当前是选择题，请使用整关模式。');
@@ -342,10 +344,13 @@
     const declared=(await editorRequest('context')).context;
     const context=await EhSources.capture(declared,{request:editorRequest,check,status});
     check();
+    if(redoHistory)for(const file of redoHistory.values()){
+      if(context.files.find(current=>current.path===file.path)?.code!==file.written)throw Error('重做期间文件已变化：'+file.path+'，已保留当前代码。');
+    }
     const state=(await editorRequest('state')).state;
     if(!feedback)feedback={...EhContext.feedback(state),matches_current_sources:false};
     status('DeepSeek 正在分析本题、文件调用关系和实现方案…');
-    const input={task,code:original.code,file:state.file||original.file,language:original.language,feedback,context};
+    const input={task,code:original.code,file:state.file||original.file,language:original.language,feedback,context,redoPassed:!!redoHistory};
     $('ai-context').value=JSON.stringify(input,null,2);
     const requestId=crypto.randomUUID();
     const progress=(message,sender)=>{
@@ -360,7 +365,15 @@
     $('ai-preview').value=JSON.stringify({plan:result.plan,files:result.files,explanation:result.explanation},null,2);
     if(stopped||location.href!==page)throw Error('已停止或关卡已变化，代码仅保留预览，未写入。');
     const written=await EhSources.apply(result,context,{request:editorRequest,check,status,task,onJournal:files=>{
-      if(files.length){aiUndo={url:page,files:files.map(f=>({...f}))};$('ai-undo').disabled=false;}
+      if(!files.length)return;
+      if(redoHistory){
+        for(const file of files){
+          const previous=redoHistory.get(file.path);
+          redoHistory.set(file.path,{...file,code:previous?.code??file.code});
+        }
+      }
+      aiUndo={url:page,files:redoHistory?[...redoHistory.values()]:files.map(f=>({...f}))};
+      $('ai-undo').disabled=false;
     }});
     status('已按“'+written.plan.kind+'”方案写入 '+written.journal.length+' 个文件。'+written.plan.approach);
     return written;
@@ -372,8 +385,10 @@
     const repeats=Math.max(0,Math.min(5,Math.trunc(Number($('code-repeats').value)||0)));
     const dwellSeconds=$('code-dwell').value;
     const alreadyPassed=initial.status===2;
+    const redoPassed=alreadyPassed&&$('code-redo').checked;
+    const redoHistory=redoPassed?new Map():null;
     let passedCode;
-    if(alreadyPassed&&repeats){
+    if(alreadyPassed&&!redoPassed&&repeats){
       const declared=(await editorRequest('context')).context;
       const check=()=>{if(stopped||location.href!==page)throw Error('已停止或关卡变化。');};
       const context=await EhSources.capture(declared,{request:editorRequest,check,status});
@@ -381,9 +396,9 @@
     }
     let deadline=Number(sessionStorage.getItem(cooldownKey))||0;
     if(initial.status!==2 && initial.tests.some(test=>test.result===false||test.result===0||test.compile===false))deadline=Math.max(deadline,Date.now()+31000);
-    const result=await EhProgrammingRun({maxAttempts:$('ai-limit').value,repeats,dwellSeconds,alreadyPassed,passedCode,nextAllowed:deadline,status,isStopped:()=>stopped||location.href!==page,
+    const result=await EhProgrammingRun({maxAttempts:$('ai-limit').value,repeats,dwellSeconds,alreadyPassed,redoPassed,passedCode,nextAllowed:deadline,status,isStopped:()=>stopped||location.href!==page,
       saveCooldown:value=>{if(value)sessionStorage.setItem(cooldownKey,String(value));else sessionStorage.removeItem(cooldownKey);},
-      generate:generateCode,
+      generate:feedback=>generateCode(feedback,redoHistory),
       evaluate:async written=>{
         await readState();
         await EhSources.verify(written.files,{request:editorRequest,check:()=>{if(stopped||location.href!==page)throw Error('已停止或关卡变化。');}});
@@ -421,7 +436,8 @@
         throw Error('编程评测超时，未确认结果，停止自动提交。');
       }
     });
-    status((alreadyPassed?'本关已有通过结果':'编程题评测通过，Flash 尝试 '+result.attempts+' 轮')+(result.repeats?'，已完成 '+result.repeats+' 次复测。':'。'));
+    const completion=redoPassed?'编程题重做评测通过':alreadyPassed?'本关已有通过结果':'编程题评测通过，Flash 尝试 '+result.attempts+' 轮';
+    status(completion+(result.repeats?'，已完成 '+result.repeats+' 次复测。':'。'));
     return true;
   }
   $('ai-run').onclick=async()=>{
@@ -467,7 +483,7 @@
     if (next.origin !== location.origin || !next.pathname.startsWith(prefix) || !next.pathname.startsWith('/tasks/')) throw Error('下一关链接超出当前任务范围，已停止。');
     const target = canonical(next.href);
     if (visited.includes(target)) throw Error('下一关指向已访问关卡，已停止，避免循环。');
-    sessionStorage.setItem(chainKey, JSON.stringify({next:target, visited:[...visited,target], delay:$('delay').value, mode:$('mode').value, aiLimit:$('ai-limit').value, batch:$('batch').value, codeRepeats:$('code-repeats').value, codeDwell:$('code-dwell').value, at:Date.now()}));
+    sessionStorage.setItem(chainKey, JSON.stringify({next:target, visited:[...visited,target], delay:$('delay').value, mode:$('mode').value, aiLimit:$('ai-limit').value, batch:$('batch').value, codeRepeats:$('code-repeats').value, codeDwell:$('code-dwell').value, codeRedo:$('code-redo').checked, at:Date.now()}));
     // Full navigation lets the extension resume in a new isolated world reliably.
     location.assign(target);
   }
@@ -722,6 +738,7 @@
     $('ai-limit').value=Math.max(1,Math.min(30,Number(resume.aiLimit)||10));
     $('code-repeats').value=Math.max(0,Math.min(5,Math.trunc(Number(resume.codeRepeats)||0)));
     $('code-dwell').value=Math.max(0,Math.min(600,Math.trunc(Number(resume.codeDwell)||0)));
+    $('code-redo').checked=resume.codeRedo===true;
     $('batch').value=String([1,2,3,4].includes(Number(resume.batch))?Number(resume.batch):3);
     $('delay').value = Math.max(1, Math.min(60, Number(resume.delay) || 1));
     setTimeout(() => { if (panel.isConnected && !stopped) $('start').onclick(); }, 0);
